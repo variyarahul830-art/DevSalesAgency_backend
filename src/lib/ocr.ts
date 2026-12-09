@@ -111,7 +111,9 @@ export async function runOcr(data: Buffer, filename: string, productNames: strin
   const payload = {
     model,
     temperature: 0,
-    max_tokens: 4000,
+    max_tokens: 8000,
+    // Thinking models can spend the whole token budget on hidden reasoning and return an empty reply.
+    reasoning: { enabled: false },
     response_format: { type: "json_object" },
     messages: [{ role: "user", content: [{ type: "text", text: buildPrompt(productNames) }, buildContentPart(data, ext, filename)] }],
   };
