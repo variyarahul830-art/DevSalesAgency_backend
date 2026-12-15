@@ -63,7 +63,53 @@ export const GET = handle<{ id: string }>(async (req, params) => {
   ]);
 
   if (!customer.rows[0]) throw new HttpError(404, "Customer not found");
+
+  // ---- Totals and top products in SQL; lists capped (newest first) so a long history doesn't load everything ----
+  const listLimit = Math.min(Math.max(Number(searchParams.get("limit")) || 100, 1), 1000);
+  const oArgs = orderStatus ? [customerId, from, to, orderStatus] : [customerId, from, to];
+  const oWhere = `customer_id = $1 AND order_date BETWEEN $2 AND $3 ${orderStatus ? "AND approval_status = $4" : ""}`;
+  const pArgs = method ? [customerId, from, to, method] : [customerId, from, to];
+  const pWhere = `customer_id = $1 AND payment_date BETWEEN $2 AND $3 ${method ? "AND payment_method = $4" : ""}`;
+  const [orderAgg, payAgg, lastPay, visitAgg, topProducts, orderPage, paymentPage, visitPage, ledgerPage] = await Promise.all([
+    pool.query(`SELECT COUNT(*)::int AS count, COUNT(*) FILTER (WHERE approval_status = 'approved')::int AS approved_count,
+                       COALESCE(SUM(grand_total) FILTER (WHERE approval_status = 'approved'), 0) AS approved_value
+                  FROM orders WHERE ${oWhere}`, oArgs),
+    pool.query(`SELECT COUNT(*)::int AS count, COALESCE(SUM(amount), 0) AS total FROM payments p JOIN orders o ON o.id = p.order_id
+                 WHERE o.customer_id = $1 AND p.payment_date BETWEEN $2 AND $3 ${method ? "AND p.payment_method = $4" : ""}`, pArgs),
+    pool.query(`SELECT amount, payment_date FROM payment_history WHERE ${pWhere} ORDER BY payment_date DESC LIMIT 1`, pArgs),
+    pool.query(`SELECT COUNT(*)::int AS count, MAX(checked_in_at) AS last FROM visits
+                 WHERE customer_id = $1 AND checked_in_at BETWEEN $2 AND $3`, [customerId, from, to]),
+    pool.query(`SELECT oi.product_name AS name, MIN(oi.unit) AS unit, SUM(oi.line_total) AS value, SUM(oi.quantity) AS qty
+                  FROM order_items oi JOIN orders o ON o.id = oi.order_id
+                 WHERE o.customer_id = $1 AND o.approval_status = 'approved' AND o.order_date BETWEEN $2 AND $3
+                 GROUP BY oi.product_name ORDER BY value DESC, name LIMIT 6`, [customerId, from, to]),
+    pool.query(`SELECT order_id, order_number, order_date, approval_status, computed_payment_status, grand_total, amount_paid, amount_remaining
+                  FROM order_balances WHERE ${oWhere} ORDER BY order_date DESC LIMIT ${listLimit}`, oArgs),
+    pool.query(`SELECT payment_id, payment_date, amount, payment_method, transaction_reference, notes, order_id, order_number, invoice_number, received_by_name
+                  FROM payment_history WHERE ${pWhere} ORDER BY payment_date DESC LIMIT ${listLimit}`, pArgs),
+    pool.query(`SELECT v.id, v.checked_in_at, v.distance_from_customer_m, v.notes, v.salesperson_id, json_build_object('name', u.name) AS salesperson
+                  FROM visits v JOIN users u ON u.id = v.salesperson_id
+                 WHERE v.customer_id = $1 AND v.checked_in_at BETWEEN $2 AND $3 ORDER BY v.checked_in_at DESC LIMIT ${listLimit}`, [customerId, from, to]),
+    pool.query(`SELECT * FROM (
+                  SELECT entry_date, entry_type, order_id, reference, debit, credit, running_balance FROM customer_ledger
+                   WHERE customer_id = $1 AND entry_date BETWEEN $2 AND $3 ORDER BY entry_date DESC LIMIT ${listLimit}
+                ) newest ORDER BY entry_date ASC`, [customerId, from, to]),
+  ]);
+  const num = (v: unknown) => Number(v ?? 0);
+  const summary = {
+    orders: { count: orderAgg.rows[0].count as number, approvedCount: orderAgg.rows[0].approved_count as number, approvedValue: num(orderAgg.rows[0].approved_value) },
+    payments: { count: payAgg.rows[0].count as number, total: num(payAgg.rows[0].total), last: lastPay.rows[0] ? { amount: num(lastPay.rows[0].amount), date: lastPay.rows[0].payment_date } : null },
+    visits: { count: visitAgg.rows[0].count as number, last: visitAgg.rows[0].last ?? null },
+    topProducts: topProducts.rows.map((r) => ({ name: r.name as string, unit: r.unit as string, value: num(r.value), qty: num(r.qty) })),
+    listLimit,
+  };
+
   return json({
+    summary,
+    orderPage: orderPage.rows,
+    paymentPage: paymentPage.rows,
+    visitPage: visitPage.rows,
+    ledgerPage: ledgerPage.rows,
     customers_by_pk: customer.rows[0],
     customer_balances: balance.rows,
     customer_ledger: ledger.rows,

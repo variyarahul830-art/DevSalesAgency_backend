@@ -15,6 +15,51 @@ export const GET = handle(async (req) => {
   if (auth instanceof NextResponse) return auth;
   const { searchParams } = new URL(req.url);
 
+  if (auth.role === "salesperson" && searchParams.get("view") === "list") {
+    // Filtering, counting and totals in SQL; only the visible page of rows is returned.
+    const values: unknown[] = [auth.id];
+    const scope: string[] = ["o.salesperson_id = $1"];
+    const search = searchParams.get("search")?.trim();
+    const since = searchParams.get("from");
+    if (search) {
+      values.push(`%${search}%`);
+      scope.push(`(c.business_name ILIKE $${values.length} OR o.order_number ILIKE $${values.length})`);
+    }
+    if (since) {
+      values.push(since);
+      scope.push(`o.order_date >= $${values.length}`);
+    }
+    const status = searchParams.get("status");
+    const statusFilter = status && ["pending", "approved", "rejected"].includes(status) ? status : null;
+    const listLimit = Math.min(Math.max(Number(searchParams.get("limit")) || 50, 1), 1000);
+    const scopeSql = scope.join(" AND ");
+    const listWhere = statusFilter ? `${scopeSql} AND o.approval_status = $${values.length + 1}` : scopeSql;
+    const listValues = statusFilter ? [...values, statusFilter] : values;
+
+    const [list, counts] = await Promise.all([
+      pool.query(
+        `SELECT o.id, o.order_number, o.order_date, o.approval_status, o.grand_total,
+                json_build_object('business_name', c.business_name) AS customer
+           FROM orders o JOIN customers c ON c.id = o.customer_id
+          WHERE ${listWhere} ORDER BY o.order_date DESC LIMIT ${listLimit + 1}`,
+        listValues,
+      ),
+      pool.query(
+        `SELECT o.approval_status AS status, COUNT(*)::int AS count, COALESCE(SUM(o.grand_total), 0) AS value
+           FROM orders o JOIN customers c ON c.id = o.customer_id WHERE ${scopeSql} GROUP BY o.approval_status`,
+        values,
+      ),
+    ]);
+    const byStatus = { all: { count: 0, value: 0 }, pending: { count: 0, value: 0 }, approved: { count: 0, value: 0 }, rejected: { count: 0, value: 0 } };
+    for (const r of counts.rows) {
+      const entry = { count: r.count as number, value: Number(r.value) };
+      if (r.status in byStatus) byStatus[r.status as "pending" | "approved" | "rejected"] = entry;
+      byStatus.all.count += entry.count;
+      byStatus.all.value += entry.value;
+    }
+    return json({ orders: list.rows.slice(0, listLimit), hasMore: list.rows.length > listLimit, byStatus });
+  }
+
   if (auth.role === "salesperson") {
     const { rows } = await pool.query(
       `SELECT o.id, o.order_number, o.order_date, o.approval_status, o.grand_total,

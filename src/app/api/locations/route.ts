@@ -39,6 +39,10 @@ export const POST = handle(async (req) => {
       ).rows[0];
     }
 
+    // Validate every fix first, then insert the whole batch with ONE query (was one INSERT per point).
+    const optional = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+    const cols = { lat: [] as number[], lng: [] as number[], acc: [] as (number | null)[], speed: [] as (number | null)[],
+      heading: [] as (number | null)[], battery: [] as (number | null)[], at: [] as string[] };
     for (const raw of fixes) {
       const f = raw as Record<string, unknown>;
       const lat = Number(f.lat);
@@ -51,15 +55,24 @@ export const POST = handle(async (req) => {
         skipped++;
         continue;
       }
-      const optional = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
-      await db.query(
+      cols.lat.push(lat);
+      cols.lng.push(lng);
+      cols.acc.push(optional(f.accuracyM));
+      cols.speed.push(optional(f.speedMps));
+      cols.heading.push(optional(f.heading));
+      cols.battery.push(optional(f.battery));
+      cols.at.push(new Date(at).toISOString());
+    }
+    if (cols.lat.length > 0) {
+      const res = await db.query(
         `INSERT INTO salesperson_locations (session_id, salesperson_id, latitude, longitude, accuracy_meters,
                                             speed_mps, heading, battery_percent, recorded_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [session.id, auth.id, lat, lng, optional(f.accuracyM), optional(f.speedMps), optional(f.heading),
-         optional(f.battery), new Date(at)],
+         SELECT $1, $2, t.lat, t.lng, t.acc, t.speed, t.heading, t.battery, t.at
+           FROM unnest($3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[], $8::float8[], $9::timestamptz[])
+                AS t(lat, lng, acc, speed, heading, battery, at)`,
+        [session.id, auth.id, cols.lat, cols.lng, cols.acc, cols.speed, cols.heading, cols.battery, cols.at],
       );
-      saved++;
+      saved = res.rowCount ?? cols.lat.length;
     }
   });
 

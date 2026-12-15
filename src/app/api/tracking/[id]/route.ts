@@ -32,6 +32,8 @@ export const GET = handle<{ id: string }>(async (req, params) => {
     pool.query(
       `SELECT latitude, longitude, accuracy_meters, battery_percent, recorded_at
          FROM salesperson_locations WHERE salesperson_id = $1 AND recorded_at >= $2 AND recorded_at < $3
+          -- Weak fixes (over 100 m off) are not drawn on the route, so don't send them.
+          AND (accuracy_meters IS NULL OR accuracy_meters <= 100)
         ORDER BY recorded_at ASC LIMIT 5000`,
       [salespersonId, from, to],
     ),
