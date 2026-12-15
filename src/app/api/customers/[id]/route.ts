@@ -16,7 +16,7 @@ export const GET = handle<{ id: string }>(async (req, params) => {
   const orderStatus = searchParams.get("orderStatus") || null;
   const method = searchParams.get("method") || null;
 
-  const [customer, balance, ledger, orders, payments, visits, items, salespeople] = await Promise.all([
+  const [customer, balance, salespeople] = await Promise.all([
     pool.query(
       `SELECT c.business_name, c.contact_person, c.phone, c.whatsapp_phone, c.gst_number, c.address_line1,
               c.city, c.state, c.pincode, c.latitude, c.longitude, c.is_active, c.created_at,
@@ -26,39 +26,6 @@ export const GET = handle<{ id: string }>(async (req, params) => {
       [customerId],
     ),
     pool.query("SELECT total_billed, total_paid, total_outstanding, open_orders FROM customer_balances WHERE customer_id = $1", [customerId]),
-    pool.query(
-      "SELECT entry_date, entry_type, order_id, reference, debit, credit, running_balance FROM customer_ledger WHERE customer_id = $1 AND entry_date BETWEEN $2 AND $3 ORDER BY entry_date ASC",
-      [customerId, from, to],
-    ),
-    pool.query(
-      `SELECT order_id, order_number, order_date, approval_status, computed_payment_status, grand_total, amount_paid, amount_remaining
-         FROM order_balances
-        WHERE customer_id = $1 AND order_date BETWEEN $2 AND $3 ${orderStatus ? "AND approval_status = $4" : ""}
-        ORDER BY order_date DESC`,
-      orderStatus ? [customerId, from, to, orderStatus] : [customerId, from, to],
-    ),
-    pool.query(
-      `SELECT payment_id, payment_date, amount, payment_method, transaction_reference, notes, order_id, order_number, invoice_number, received_by_name
-         FROM payment_history
-        WHERE customer_id = $1 AND payment_date BETWEEN $2 AND $3 ${method ? "AND payment_method = $4" : ""}
-        ORDER BY payment_date DESC`,
-      method ? [customerId, from, to, method] : [customerId, from, to],
-    ),
-    pool.query(
-      `SELECT v.id, v.checked_in_at, v.distance_from_customer_m, v.notes, v.salesperson_id,
-              json_build_object('name', u.name) AS salesperson
-         FROM visits v JOIN users u ON u.id = v.salesperson_id
-        WHERE v.customer_id = $1 AND v.checked_in_at BETWEEN $2 AND $3
-        ORDER BY v.checked_in_at DESC LIMIT 500`,
-      [customerId, from, to],
-    ),
-    pool.query(
-      `SELECT oi.product_name, oi.unit, oi.quantity, oi.line_total
-         FROM order_items oi JOIN orders o ON o.id = oi.order_id
-        WHERE o.customer_id = $1 AND o.approval_status = 'approved' AND o.order_date BETWEEN $2 AND $3
-        LIMIT 5000`,
-      [customerId, from, to],
-    ),
     pool.query("SELECT id, name, is_active FROM users WHERE role = 'salesperson' ORDER BY name ASC"),
   ]);
 
@@ -112,11 +79,6 @@ export const GET = handle<{ id: string }>(async (req, params) => {
     ledgerPage: ledgerPage.rows,
     customers_by_pk: customer.rows[0],
     customer_balances: balance.rows,
-    customer_ledger: ledger.rows,
-    order_balances: orders.rows,
-    payment_history: payments.rows,
-    visits: visits.rows,
-    order_items: items.rows,
     users: salespeople.rows,
   });
 });

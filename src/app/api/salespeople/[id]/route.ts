@@ -24,32 +24,10 @@ export const GET = handle<{ id: string }>(async (req, params) => {
   );
   if (!person.rows[0]) throw new HttpError(404, "Salesperson not found");
 
-  const [assigned, orders, visits, items, sessions] = await Promise.all([
+  const [assigned, sessions] = await Promise.all([
     pool.query(
       "SELECT id, business_name, city, phone, is_active FROM customers WHERE assigned_salesperson_id = $1 ORDER BY business_name ASC",
       [salespersonId],
-    ),
-    pool.query(
-      `SELECT order_id, order_number, order_date, approval_status, invoice_number, customer_id, customer_name, grand_total
-         FROM order_balances
-        WHERE salesperson_id = $1 AND order_date BETWEEN $2 AND $3 ${customer ? "AND customer_id = $4" : ""}
-        ORDER BY order_date DESC LIMIT 2000`,
-      customer ? [salespersonId, from, to, customer] : [salespersonId, from, to],
-    ),
-    pool.query(
-      `SELECT v.id, v.checked_in_at, v.checked_out_at, v.distance_from_customer_m, v.notes, v.customer_id,
-              json_build_object('business_name', c.business_name) AS customer
-         FROM visits v JOIN customers c ON c.id = v.customer_id
-        WHERE v.salesperson_id = $1 AND v.checked_in_at BETWEEN $2 AND $3 ${customer ? "AND v.customer_id = $4" : ""}
-        ORDER BY v.checked_in_at DESC LIMIT 2000`,
-      customer ? [salespersonId, from, to, customer] : [salespersonId, from, to],
-    ),
-    pool.query(
-      `SELECT oi.product_name, oi.unit, oi.quantity, oi.line_total
-         FROM order_items oi JOIN orders o ON o.id = oi.order_id
-        WHERE o.salesperson_id = $1 AND o.approval_status = 'approved' AND o.order_date BETWEEN $2 AND $3 ${customer ? "AND o.customer_id = $4" : ""}
-        LIMIT 5000`,
-      customer ? [salespersonId, from, to, customer] : [salespersonId, from, to],
     ),
     pool.query(
       `SELECT id, started_at, ended_at, status FROM salesperson_tracking_sessions
@@ -138,9 +116,6 @@ export const GET = handle<{ id: string }>(async (req, params) => {
     orderPage: orderPage.rows,
     visitPage: visitPage.rows,
     users_by_pk: { ...person.rows[0], assigned_customers: assigned.rows },
-    order_balances: orders.rows,
-    visits: visits.rows,
-    order_items: items.rows,
     salesperson_tracking_sessions: sessions.rows,
   });
 });

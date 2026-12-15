@@ -90,18 +90,10 @@ export const GET = handle(async (req) => {
   };
 
   const [
-    salespeople, sales, prevSales, created, rejected, toApprove, pays, prevPays, items,
-    dues, recent, recentPays, lowStockAgg, lowStock, live, people, newCust, expenses,
+    salespeople, prevSales, created, rejected, toApprove, prevPays,
+    recent, recentPays, lowStockAgg, lowStock, live, people, newCust, expenses,
   ] = await Promise.all([
     pool.query("SELECT id, name FROM users WHERE role = 'salesperson' ORDER BY name ASC"),
-    pool.query(
-      `SELECT o.approved_at, o.grand_total, o.salesperson_id, o.customer_id,
-              json_build_object('name', u.name) AS salesperson, json_build_object('business_name', c.business_name) AS customer
-         FROM orders o JOIN users u ON u.id = o.salesperson_id JOIN customers c ON c.id = o.customer_id
-        WHERE o.approval_status = 'approved' AND o.approved_at BETWEEN $1 AND $2 ${sp ? "AND o.salesperson_id = $3" : ""}
-        LIMIT 5000`,
-      sp ? [from, to, sp] : [from, to],
-    ),
     pool.query(
       `SELECT COALESCE(SUM(grand_total), 0) AS sum FROM orders
         WHERE approval_status = 'approved' AND approved_at BETWEEN $1 AND $2 ${sp ? "AND salesperson_id = $3" : ""}`,
@@ -122,22 +114,8 @@ export const GET = handle(async (req) => {
       sp ? [sp] : [],
     ),
     pool.query(
-      "SELECT amount, payment_method, payment_date FROM payment_history WHERE payment_date BETWEEN $1 AND $2 LIMIT 5000",
-      [from, to],
-    ),
-    pool.query(
       "SELECT COALESCE(SUM(amount), 0) AS sum FROM payment_history WHERE payment_date BETWEEN $1 AND $2",
       [pFrom, pTo],
-    ),
-    pool.query(
-      `SELECT oi.product_name, oi.quantity, oi.taxable_amount
-         FROM order_items oi JOIN orders o ON o.id = oi.order_id
-        WHERE o.approval_status = 'approved' AND o.approved_at BETWEEN $1 AND $2 ${sp ? "AND o.salesperson_id = $3" : ""}
-        LIMIT 10000`,
-      sp ? [from, to, sp] : [from, to],
-    ),
-    pool.query(
-      "SELECT customer_id, customer_name, amount_remaining, days_outstanding FROM order_balances WHERE amount_remaining > 0 LIMIT 5000",
     ),
     pool.query(
       `SELECT order_id, order_number, order_date, customer_name, salesperson_name, approval_status, computed_payment_status, grand_total, amount_remaining
@@ -174,15 +152,11 @@ export const GET = handle(async (req) => {
     summary,
     expenseTotal: Number(expenses.rows[0].amount),
     salespeople: salespeople.rows,
-    sales: sales.rows,
     prevSales: { aggregate: { sum: { grand_total: Number(prevSales.rows[0].sum) } } },
     created: { aggregate: { count: created.rows[0].count } },
     rejected: { aggregate: { count: rejected.rows[0].count } },
     toApprove: { aggregate: { count: toApprove.rows[0].count, sum: { grand_total: Number(toApprove.rows[0].sum) } } },
-    pays: pays.rows,
     prevPays: { aggregate: { sum: { amount: Number(prevPays.rows[0].sum) } } },
-    items: items.rows,
-    dues: dues.rows,
     recent: recent.rows,
     recentPays: recentPays.rows,
     lowStockAgg: { aggregate: { count: lowStockAgg.rows[0].count } },
