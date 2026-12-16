@@ -19,15 +19,26 @@ export const GET = handle(async (req) => {
   const args = [from && validDate(from), to && validDate(to), category ? id(category, "category") : null];
   const where = `WHERE ($1::date IS NULL OR e.expense_date >= $1)
     AND ($2::date IS NULL OR e.expense_date <= $2) AND ($3::integer IS NULL OR e.category_id = $3)`;
-  const [categories, expenses, totals] = await Promise.all([
+  // Category cards use the date range only (not the category filter), so every card stays visible while one is selected.
+  const dateWhere = `WHERE ($1::date IS NULL OR e.expense_date >= $1) AND ($2::date IS NULL OR e.expense_date <= $2)`;
+  const [categories, expenses, totals, byCategory] = await Promise.all([
     pool.query("SELECT id, name FROM expense_categories ORDER BY name"),
     pool.query(`SELECT e.id, to_char(e.expense_date,'YYYY-MM-DD') AS expense_date, e.amount, e.note,
       json_build_object('id', c.id, 'name', c.name) AS category
       FROM expenses e JOIN expense_categories c ON e.category_id=c.id ${where}
       ORDER BY e.expense_date DESC, e.id DESC LIMIT $4 OFFSET $5`, [...args, pageSize, offset]),
     pool.query(`SELECT count(*)::int AS count, coalesce(sum(amount),0) AS amount FROM expenses e ${where}`, args),
+    pool.query(`SELECT c.id, c.name, count(*)::int AS count, sum(e.amount) AS amount
+      FROM expenses e JOIN expense_categories c ON c.id = e.category_id ${dateWhere}
+      GROUP BY c.id, c.name ORDER BY amount DESC, c.name`, args.slice(0, 2)),
   ]);
-  return json({ expense_categories: categories.rows, expenses: expenses.rows, total: totals.rows[0].count, amount: Number(totals.rows[0].amount) });
+  return json({
+    expense_categories: categories.rows,
+    expenses: expenses.rows,
+    total: totals.rows[0].count,
+    amount: Number(totals.rows[0].amount),
+    byCategory: byCategory.rows.map((r) => ({ id: r.id as number, name: r.name as string, count: r.count as number, amount: Number(r.amount) })),
+  });
 });
 
 async function save(req: Request, editing: boolean) {
@@ -59,3 +70,13 @@ async function save(req: Request, editing: boolean) {
 
 export const POST = handle((req) => save(req, false));
 export const PATCH = handle((req) => save(req, true));
+
+/** Deletes an expense entered by mistake. */
+export const DELETE = handle(async (req) => {
+  const auth = requireRole(req, "admin");
+  if (auth instanceof NextResponse) return auth;
+  const expenseId = id(new URL(req.url).searchParams.get("id"), "expense");
+  const { rowCount } = await pool.query("DELETE FROM expenses WHERE id = $1", [expenseId]);
+  if (!rowCount) throw new HttpError(404, "Expense not found");
+  return json({ ok: true });
+});
