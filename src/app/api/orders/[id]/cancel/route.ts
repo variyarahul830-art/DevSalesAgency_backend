@@ -23,7 +23,7 @@ export const POST = handle<{ id: string }>(async (req, params) => {
       [orderId],
     )).rows[0];
     if (!order) throw new HttpError(404, "Order not found");
-    if (auth.role === "salesperson" && order.salesperson_id !== auth.id) throw new HttpError(403, "Not your order");
+    if (auth.role === "salesperson" && Number(order.salesperson_id) !== auth.id) throw new HttpError(403, "Not your order");
 
     const allowed = auth.role === "admin" ? ["pending", "approved"] : ["pending"];
     if (!allowed.includes(order.approval_status)) {

@@ -13,7 +13,7 @@ export const GET = handle<{ id: string }>(async (req, params) => {
   // Salespeople get documents without payment lines; money is the distributor's business.
   const doc = await loadOrderDocument(id(params.id, "id"), kind, auth.role === "admin");
   if (!doc) throw new HttpError(404, "Order not found");
-  if (auth.role === "salesperson" && doc.salespersonId !== auth.id) return errorResponse("Not your order", 403);
+  if (auth.role === "salesperson" && Number(doc.salespersonId) !== auth.id) return errorResponse("Not your order", 403);
   if (kind === "invoice" && doc.approvalStatus !== "approved") throw new HttpError(409, "Order is not approved yet");
 
   const pdf = await renderOrderPdf(doc.pdf);
