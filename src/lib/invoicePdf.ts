@@ -103,7 +103,19 @@ export function renderInvoicePdf(o: PdfOrder): Promise<Buffer> {
     const HEAD_ROW_H = 16;
     const ROWS_TOP = TABLE_TOP + HEAD_ROW_H;
 
+    // Order PDFs (not tax invoices) get a large, faint diagonal "ORDER DETAILS" behind the content.
+    const watermark = () => {
+      if (o.title !== "ORDER DETAILS") return;
+      doc.save();
+      doc.rotate(-28, { origin: [W / 2, H / 2] });
+      doc.font(BOLD).fontSize(96).fillColor("#000").fillOpacity(0.06)
+        .text("ORDER DETAILS", 0, H / 2 - 48, { width: W, align: "center", lineBreak: false });
+      doc.restore();
+      doc.fillColor("#000").fillOpacity(1);
+    };
+
     const drawTop = () => {
+      watermark();
       text(COMPANY.name, X0 + 8, M + 16, 300, 24, true);
       COMPANY.addressLines.forEach((l, i) => text(l, 330, M + 16 + i * 14, 280, 9));
       const rx = 628;

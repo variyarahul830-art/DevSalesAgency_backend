@@ -41,8 +41,8 @@ export const POST = handle(async (req) => {
   if (!strongEnough(password)) throw new HttpError(400, "Password must be at least 8 characters");
 
   const name = text(b.name, "name", { max: 150 });
-  const email = text(b.email, "email", { required: false, max: 150 });
-  if (email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new HttpError(400, "Enter a valid email address");
+  const email = text(b.email, "email", { max: 150 })!;
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new HttpError(400, "Enter a valid email address");
   const { rows } = await pool.query(
     `INSERT INTO users (name, email, phone, password_hash, role)
      VALUES ($1, $2, $3, $4, 'salesperson') RETURNING id`,

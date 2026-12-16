@@ -137,7 +137,9 @@ export const PATCH = handle<{ id: string }>(async (req, params) => {
     sets.push(`phone = $${values.length}`);
   }
   if (b.email !== undefined) {
-    values.push(text(b.email, "email", { required: false, max: 150 }));
+    const email = text(b.email, "email", { max: 150 })!;
+    if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new HttpError(400, "Enter a valid email address");
+    values.push(email);
     sets.push(`email = $${values.length}`);
   }
   if (b.isActive !== undefined) {
