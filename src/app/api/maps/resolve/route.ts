@@ -62,24 +62,55 @@ const NOMINATIM_HEADERS = { "User-Agent": "distributor-app/1.0 (internal sales t
 
 function toAddress(a: Record<string, string> | undefined): Address | undefined {
   if (!a) return undefined;
-  const street = [a.house_number, a.road].filter(Boolean).join(" ");
-  const area = a.neighbourhood || a.suburb || a.quarter || a.residential;
-  const line1 = [a.amenity || a.shop || a.building, street, area].filter(Boolean).join(", ");
+  // OSM India often tags a city locality (e.g. Navrangpura, Ahmedabad) as a "village" and leaves "city" empty,
+  // so the district (state_district) is the better "city", and the locality goes into the address line.
+  const city = a.city || a.town || a.state_district || a.village || a.municipality || a.county;
+  const parts = [
+    a.amenity || a.shop || a.office || a.building,
+    [a.house_number, a.road].filter(Boolean).join(" "),
+    a.neighbourhood || a.residential || a.quarter,
+    a.suburb || a.hamlet,
+    a.village || a.city_district || a.town,
+  ];
+  // Drop empties and repeats (case-insensitive), and never repeat the city in the line.
+  const seen = new Set<string>([String(city ?? "").toLowerCase()]);
+  const line = parts.filter((x): x is string => {
+    const k = (x ?? "").trim().toLowerCase();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const pin = a.postcode?.replace(/\s+/g, "");
   return {
-    line1: line1 || undefined,
-    city: a.city || a.town || a.village || a.municipality || a.city_district || a.state_district || a.county,
+    line1: line.join(", ") || undefined,
+    city,
     state: a.state,
-    pincode: a.postcode?.replace(/\s+/g, ""),
+    pincode: pin && /^\d{6}$/.test(pin) ? pin : undefined,
   };
 }
 
-/** Free reverse geocoding via OSM Nominatim (same provider as the map tiles); a custom User-Agent is required by its usage policy. */
-async function reverseGeocode(lat: number, lng: number): Promise<Address | undefined> {
-  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
+async function nominatimReverse(lat: number, lng: number, zoom: number): Promise<Record<string, string> | undefined> {
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=${zoom}&addressdetails=1&accept-language=en`;
   const res = await fetch(url, { headers: NOMINATIM_HEADERS, signal: AbortSignal.timeout(6000) }).catch(() => null);
   if (!res?.ok) return undefined;
   const data = await res.json().catch(() => null) as { address?: Record<string, string> } | null;
-  return toAddress(data?.address);
+  return data?.address;
+}
+
+/**
+ * Free reverse geocoding via OSM Nominatim (same provider as the map tiles); a custom User-Agent is required by its usage policy.
+ * Many Indian places have no pincode on the exact spot, so if it is missing we ask again for the wider area.
+ */
+async function reverseGeocode(lat: number, lng: number): Promise<Address | undefined> {
+  const exact = await nominatimReverse(lat, lng, 18);
+  const address = toAddress(exact);
+  if (address && !address.pincode) {
+    for (const zoom of [16, 14]) {
+      const wider = toAddress(await nominatimReverse(lat, lng, zoom));
+      if (wider?.pincode) { address.pincode = wider.pincode; break; }
+    }
+  }
+  return address;
 }
 
 /** For links that only carry a searched name/address: look it up on Nominatim. */
