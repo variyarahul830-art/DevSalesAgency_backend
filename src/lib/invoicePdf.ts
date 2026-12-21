@@ -6,6 +6,9 @@ import { COMPANY, amountInWords } from "./company";
 import type { PdfItem, PdfOrder } from "./pdf";
 import { round2 } from "./pricing";
 
+/** 15 -> "15", 2.5 -> "2.5" (no ".00" on whole quantities). */
+const fmtQty = (n: number) => String(Math.round(Number(n) * 1000) / 1000);
+
 const W = 842;
 const H = 595;
 const M = 18;
@@ -178,10 +181,10 @@ export function renderInvoicePdf(o: PdfOrder): Promise<Buffer> {
         desc: item.name,
         hsn: item.hsnCode ?? "",
         mrp: item.mrp.toFixed(1),
-        qty: item.quantity.toFixed(2),
+        qty: fmtQty(item.quantity),
         kg: (item.quantity * item.weightKg).toFixed(2),
         rate: item.unitPrice.toFixed(3),
-        free: String(item.free),
+        free: fmtQty(item.free),
         disc: item.discountPercent.toFixed(2),
         amount: rupee(item.amount),
         gst: `GST ${gst}%`,
@@ -244,7 +247,7 @@ export function renderInvoicePdf(o: PdfOrder): Promise<Buffer> {
     const totalQty = o.items.reduce((t, i) => t + i.quantity, 0);
     const totalKg = o.items.reduce((t, i) => t + i.quantity * i.weightKg, 0);
     text("Total Qty. / KG", leftEnd + 6, bifTop + 3, rightX - leftEnd - 12, 8.5, true);
-    text(`${totalQty.toFixed(1)} / ${totalKg.toFixed(2)}`, leftEnd + 6, bifTop + BIF_ROW + 3, rightX - leftEnd - 12, 8.5);
+    text(`${fmtQty(totalQty)} / ${totalKg.toFixed(2)}`, leftEnd + 6, bifTop + BIF_ROW + 3, rightX - leftEnd - 12, 8.5);
 
     const totals: [string, string][] = [
       ["Total Amount Before Tax", plain(o.taxable)],

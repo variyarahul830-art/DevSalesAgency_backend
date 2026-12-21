@@ -6,6 +6,12 @@ import { Pool, PoolClient, types } from "pg";
 // validation (max 10, YYYY-MM-DD) rejects it with "billDate is too long".
 types.setTypeParser(types.builtins.DATE, (value: string) => value);
 
+// Quantities are NUMERIC(12,3), so Postgres sends "15.000". Show them as "15" (and "2.500" as "2.5").
+// Only values with exactly 3 decimals are touched: money (2 decimals), GPS (7) and weight (4) stay as they are.
+types.setTypeParser(types.builtins.NUMERIC, (value: string) =>
+  /^-?\d+\.\d{3}$/.test(value) ? value.replace(/\.?0+$/, "") : value,
+);
+
 // Reuse one pool across hot reloads in dev.
 const globalForPool = globalThis as unknown as { pgPool?: Pool };
 
