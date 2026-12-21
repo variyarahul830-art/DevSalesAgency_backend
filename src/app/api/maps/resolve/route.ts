@@ -155,13 +155,28 @@ export const POST = handle(async (req) => {
   let html = "";
   if (!coords) {
     // 2) Follow the short link to the full maps URL, then look in that URL and, if needed, the page.
-    const res = await fetch(finalUrl, { redirect: "follow", headers: BROWSER_HEADERS, signal: AbortSignal.timeout(8000) }).catch(() => null);
-    finalUrl = unwrapConsent(res?.url ?? finalUrl);
-    coords = extractLatLng(safeDecode(finalUrl));
-    if (!coords && res?.ok) {
-      html = (await res.text().catch(() => "")).slice(0, 2_000_000);
-      coords = extractLatLng(html, HTML_PATTERNS);
+    // Redirects are followed by hand: Next.js's fetch can lose the final URL (res.url comes back empty),
+    // and the coordinates are usually right there in Google's Location header.
+    const deadline = Date.now() + 10_000;
+    for (let hop = 0; hop < 6 && !coords; hop++) {
+      const res = await fetch(finalUrl, {
+        redirect: "manual", cache: "no-store", headers: BROWSER_HEADERS,
+        signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())),
+      }).catch(() => null);
+      if (!res) break;
+      const location = res.headers.get("location");
+      if (res.status >= 300 && res.status < 400 && location) {
+        finalUrl = unwrapConsent(new URL(location, finalUrl).toString());
+        coords = extractLatLng(safeDecode(finalUrl));
+        continue;
+      }
+      if (res.ok) {
+        html = (await res.text().catch(() => "")).slice(0, 2_000_000);
+        coords = extractLatLng(html, HTML_PATTERNS);
+      }
+      break;
     }
+    if (!coords) console.warn("maps/resolve: no coordinates found", { link: parsed.toString(), finalUrl: finalUrl.slice(0, 300), htmlBytes: html.length });
   }
 
   let finalParsed: URL | null = null;
