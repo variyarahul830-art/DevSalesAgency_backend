@@ -123,6 +123,35 @@ async function forwardGeocode(query: string): Promise<{ lat: number; lng: number
   return c && valid(c) ? c : null;
 }
 
+interface TextAddress { name: string; line1?: string; city?: string; state?: string; pincode?: string; parts: string[] }
+
+/** "Hotel X, 4th Floor, CG Rd, Ahmedabad, Gujarat 380006" -> name, address line, city, state, pincode. */
+function parseGoogleAddress(full: string): TextAddress | null {
+  const segs = full.split(",").map((x) => x.trim()).filter(Boolean);
+  if (segs.at(-1)?.toLowerCase() === "india") segs.pop();
+  const last = segs.at(-1) ?? "";
+  const m = last.match(/^([A-Za-z .&-]+?)\s+(\d{3}\s?\d{3})$/);
+  if (!m || segs.length < 3) return null;
+  const state = m[1].trim();
+  const pincode = m[2].replace(/\s/g, "");
+  const city = segs.at(-2);
+  const parts = segs.slice(1, -2);
+  return { name: segs[0], line1: parts.join(", ") || undefined, city, state, pincode, parts };
+}
+
+/** Most exact first: the place by name, then each road/area part of the address, then the pincode area. */
+function geocodeQueries(a: TextAddress): string[] {
+  const tail = [a.city, a.pincode].filter(Boolean).join(", ");
+  const roadLike = /\b(road|rd|marg|street|st|highway|hwy|cross|circle|cir|chowk|nagar|society|colony|park|market|bazaar|gam|village|vas|pol)\b/i;
+  const noise = /^(near|opp|opposite|above|below|behind|beside|shop|floor|\d+(st|nd|rd|th) floor|[a-z]?\d+[/-]?[a-z0-9/-]*$)/i;
+  const useful = a.parts.filter((p) => !noise.test(p));
+  const ordered = [...useful.filter((p) => roadLike.test(p)), ...useful.filter((p) => !roadLike.test(p))];
+  const q = [`${a.name}, ${a.city ?? ""}`, ...ordered.map((p) => `${p}, ${tail}`)];
+  const unique = Array.from(new Set(q)).slice(0, 4);
+  if (a.pincode) unique.push(`${a.pincode}, ${a.city ?? ""}, India`);
+  return unique;
+}
+
 /**
  * Resolves a Google Maps link (short or full, or the whole text copied from Google Maps' Share button)
  * to coordinates, a place name and an address for autofilling the customer form.
@@ -181,17 +210,33 @@ export const POST = handle(async (req) => {
 
   let finalParsed: URL | null = null;
   try { finalParsed = new URL(finalUrl); } catch {}
-  const placeName = extractPlaceName(finalUrl) ?? (finalParsed ? extractQuery(finalParsed)?.split(",")[0] : undefined);
+  const rawName = extractPlaceName(finalUrl) ?? (finalParsed ? extractQuery(finalParsed) : undefined);
+  // Links shared from the Google Maps app carry "Shop, street, area, City, State 380006" but no coordinates.
+  const textAddress = rawName ? parseGoogleAddress(rawName) : null;
+  const placeName = textAddress?.name ?? rawName?.split(",")[0]?.trim();
 
-  // 3) Only a name/address in the link: geocode that text.
+  // 3) Only a name/address in the link: find it on the map from that text (pin is approximate).
+  let approximate = false;
   if (!coords) {
-    const query = (finalParsed && extractQuery(finalParsed)) ?? extractPlaceName(finalUrl);
-    if (query) coords = await forwardGeocode(query);
+    const queries = textAddress ? geocodeQueries(textAddress) : rawName ? [rawName] : [];
+    for (const [i, q] of queries.entries()) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 1000)); // Nominatim allows 1 request a second
+      coords = await forwardGeocode(q);
+      if (coords) break;
+    }
+    approximate = !!coords;
   }
   if (!coords) {
-    throw new HttpError(422, "Couldn't find a location in that link. In Google Maps, open the shop, tap Share > Copy link, and paste it here.");
+    throw new HttpError(422, "Couldn't find a location in that link. Set the pin on the map or tap \"Use my current location\".");
   }
 
-  const address = await reverseGeocode(coords.lat, coords.lng);
-  return json({ ...coords, placeName, address });
+  // Google's own address text is better than OpenStreetMap's; use OSM only for what Google's text lacks.
+  const osm = await reverseGeocode(coords.lat, coords.lng);
+  const address = {
+    line1: textAddress?.line1 || osm?.line1,
+    city: textAddress?.city || osm?.city,
+    state: textAddress?.state || osm?.state,
+    pincode: textAddress?.pincode || osm?.pincode,
+  };
+  return json({ ...coords, placeName, address, approximate });
 });
