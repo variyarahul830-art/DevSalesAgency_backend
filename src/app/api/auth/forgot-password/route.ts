@@ -29,6 +29,11 @@ export const POST = handle(async (req) => {
 
   if (!process.env.SMTP_HOST || (process.env.SMTP_USER && !process.env.SMTP_PASS))
     throw new HttpError(503, "Email recovery is not configured. Contact your admin.");
+  const found = await pool.query("SELECT count(*)::int AS n FROM users WHERE lower(email)=$1 AND is_active", [email]);
+  const matches = found.rows[0].n as number;
+  if (matches === 0) throw new HttpError(404, "Email not registered");
+  if (matches > 1) throw new HttpError(409, "This email is used by more than one account. Contact your admin.");
+
   const code = randomBytes(12).toString("base64url");
   const hash = digest(code);
   const { rows } = await pool.query(`INSERT INTO password_recovery(user_id, token_hash)
@@ -41,6 +46,7 @@ export const POST = handle(async (req) => {
     } catch (error) {
       console.error("Password recovery email delivery failed", error instanceof Error ? error.name : "SMTP error");
       await pool.query("DELETE FROM password_recovery WHERE user_id=$1 AND token_hash=$2", [rows[0].user_id, hash]);
+      throw new HttpError(502, "Could not send the email right now. Try again in a few minutes.");
     }
   }
   return json({ ok: true });
